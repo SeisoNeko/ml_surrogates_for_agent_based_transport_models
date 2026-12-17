@@ -2,8 +2,15 @@ import os
 import sys
 from abc import ABC, abstractmethod
 
-from tqdm import tqdm
-import wandb
+try:
+    from tqdm import tqdm
+except ImportError:  # pragma: no cover
+    tqdm = None  # type: ignore[assignment]
+
+try:
+    import wandb
+except ImportError:  # pragma: no cover
+    wandb = None  # type: ignore[assignment]
 
 import torch
 import torch.nn as nn
@@ -16,7 +23,8 @@ scripts_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..
 if scripts_path not in sys.path:
     sys.path.append(scripts_path)
 
-from gnn.help_functions import validate_model_during_training, LinearWarmupCosineDecayScheduler
+# Optional legacy helpers imported lazily inside `train_model` so `BaseGNN` / `PointNetTransfGAT`
+# can be instantiated cleanly without external experiment-tracking dependencies.
 
 class BaseGNN(nn.Module, ABC):
     def __init__(self, 
@@ -68,7 +76,8 @@ class BaseGNN(nn.Module, ABC):
         for m in self.modules():
             if isinstance(m, nn.Linear):
                 nn.init.kaiming_normal_(m.weight)
-                nn.init.zeros_(m.bias)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
 
     def train_model(self, 
             config: object = None, 
@@ -102,6 +111,10 @@ class BaseGNN(nn.Module, ABC):
         """
         if config is None:
             raise ValueError("Config cannot be None")
+        from gnn.help_functions import (
+            LinearWarmupCosineDecayScheduler,
+            validate_model_during_training,
+        )
         
         scaler = GradScaler()
         total_steps = config.num_epochs * len(train_dl)

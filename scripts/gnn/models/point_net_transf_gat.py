@@ -1,11 +1,17 @@
-import wandb
+try:
+    import wandb
+except ImportError:  # pragma: no cover
+    wandb = None  # type: ignore[assignment]
 
 import torch
 import torch.nn as nn
 import torch.nn.init as init
 from torch_geometric.nn import Sequential as GeoSequential, TransformerConv, GATConv, PointNetConv, global_mean_pool
 
-from gnn.models.base_gnn import BaseGNN
+try:
+    from gnn.models.base_gnn import BaseGNN
+except ImportError:
+    from baseline.ml_surrogates_for_agent_based_transport_models.scripts.gnn.models.base_gnn import BaseGNN
 
 """
 This architecture is a Graph Neural Network (GNN) model that combines PointNet Convolutions, Graph Attention Networks, and Transformer layers.
@@ -56,7 +62,7 @@ class PointNetTransfGAT(BaseGNN):
         self.pnc_global = point_net_conv_layer_structure_global_mlp
         self.gat_conv = gat_conv_layer_structure
 
-        if self.log_to_wandb:
+        if self.log_to_wandb and wandb is not None:
             wandb.config.update({"pnc_local": self.pnc_local,
                                 "pnc_global": self.pnc_global,
                                 "gat_conv": self.gat_conv},
@@ -91,8 +97,9 @@ class PointNetTransfGAT(BaseGNN):
         layers_global = self.define_gat_layers()
         self.gat_graph_layers = GeoSequential('x, edge_index', layers_global)
         
-        # Output layers
-        self.read_out_node_predictions = nn.Linear(64, 1)
+        # Output layers (omitted when `out_channels <= 0` so Task-A 64-d feature backbone carries zero dead params)
+        if self.out_channels > 0:
+            self.read_out_node_predictions = nn.Linear(64, self.out_channels)
         
         # Mode stats predictor (if enabled)
         if self.predict_mode_stats:
@@ -102,6 +109,19 @@ class PointNetTransfGAT(BaseGNN):
                 nn.TransformerEncoder(nn.TransformerEncoderLayer(d_model=64, nhead=4), num_layers=2),
                 nn.Linear(64, 2)
             )
+
+    def encode_nodes(
+        self,
+        x: torch.Tensor,
+        pos1: torch.Tensor,
+        pos2: torch.Tensor,
+        edge_index: torch.Tensor,
+    ) -> torch.Tensor:
+        """Run official 2-stage PointNetConv + 2-stage TransformerConv + 1-stage GATConv returning `(N, 64)`."""
+        x = x.to(self.dtype)
+        x = self.point_net_conv_1(x, pos1.to(self.dtype), edge_index)
+        x = self.point_net_conv_2(x, pos2.to(self.dtype), edge_index)
+        return self.gat_graph_layers(x, edge_index)
 
     def forward(self, data):
         """
